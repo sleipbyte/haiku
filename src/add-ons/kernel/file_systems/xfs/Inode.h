@@ -398,11 +398,12 @@ public:
 			bool				HasFileTypeField() const;
 			xfs_extnum_t		DataExtentsCount() const;
 			xfs_aextnum_t		AttrExtentsCount() const;
-			uint64				FileSystemBlockToAddr(uint64 block);
+			uint64				FileSystemBlockToAddr(uint64 block) const;
 			uint8				ForkOffset() const
 									{ return fNode->di_forkoff; }
 			status_t			ReadAt(off_t pos, uint8* buffer, size_t* length);
-			Extent*				GetDataExtent();
+			Extent*				GetDataExtent() const;
+			status_t			GetDirBlockBuffer(char* dirBlock, xfs_fileoff_t off) const;
 private:
 			xfs_timestamp_t		_ConvertLegacyToBigTimestamp(xfs_legacy_timestamp* lts) const;
 			bool				_IsBigtimeEnabled() const

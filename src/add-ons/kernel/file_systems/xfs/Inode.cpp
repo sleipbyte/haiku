@@ -538,7 +538,7 @@ Inode::_GetFromDisk()
 
 
 uint64
-Inode::FileSystemBlockToAddr(uint64 block)
+Inode::FileSystemBlockToAddr(uint64 block) const
 {
 	xfs_agblock_t numberOfBlocksInAg = fVolume->AgBlocks();
 
@@ -556,7 +556,56 @@ Inode::FileSystemBlockToAddr(uint64 block)
 
 
 Extent*
-Inode::GetDataExtent()
+Inode::GetDataExtent() const
 {
 	return fDataExtent;
+}
+
+
+/*
+ * Directory blocks can consist of multiple filesystem blocks and its value 
+ * is determined by sb_dirblocklog in superblock 0.
+ * Since it can extend multiple fs blocks its possible that for reading a single dirBlock
+ * we have to traverse multiple extents depending on fragmentation.
+ */
+status_t
+Inode::GetDirBlockBuffer(char* dirBlock, xfs_fileoff_t off) const
+{
+	xfs_filblks_t blocksToRead = DirBlockSize() / BlockSize();
+	// Check if we are beginning at the directory block boundary 
+	if (off % blocksToRead != 0) {
+		ERROR("Inode::GetDirBlockBuffer: Access to unaligned directory block");
+		return B_BAD_VALUE;
+	}
+
+	xfs_fileoff_t currentBlock = off;
+	size_t lengthRead = 0;
+	while (blocksToRead > 0) {
+		ExtentMapEntry entry;
+		if (!fDataExtent->Search(currentBlock, &entry)) {
+			ERROR("Inode::GetDirBlockBuffer: Invalid directory block");
+			return B_BAD_VALUE;
+		}
+		if (entry.br_startoff > currentBlock) {
+			ERROR("Inode::GetDirBlockBuffer: Hole in directory block");
+			return B_BAD_VALUE;
+		}
+		xfs_fileoff_t offsetInExtent = currentBlock - entry.br_startoff;
+		xfs_filblks_t availableBlocks = entry.br_blockcount - offsetInExtent;
+			// How many blocks we can read in this extent?
+		xfs_filblks_t readBlocks = blocksToRead;
+		if (availableBlocks < readBlocks)
+			readBlocks = availableBlocks;
+		uint64 readPos = FileSystemBlockToAddr(entry.br_startblock + offsetInExtent);
+		ssize_t length = readBlocks * BlockSize();
+		if (read_pos(fVolume->Device(), readPos, dirBlock + lengthRead, length) != length) {
+			ERROR("Inode::GetDirBlockBuffer: IO ERROR");
+			return B_IO_ERROR;
+		}
+		currentBlock += readBlocks;
+		blocksToRead -= readBlocks;
+		lengthRead += length;
+	}
+	
+	return B_OK;
 }

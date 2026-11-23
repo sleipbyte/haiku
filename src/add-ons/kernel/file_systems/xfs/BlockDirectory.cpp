@@ -14,81 +14,43 @@
 BlockDirectory::BlockDirectory(Inode* inode)
 	:
 	fInode(inode),
-	fOffset(0)
+	fBlockBuffer(NULL)
 {
+	fOffset = DataHeader::Size(inode);
+		// Start offset of entries in directory block
 }
 
 
 BlockDirectory::~BlockDirectory()
 {
-}
-
-
-void
-BlockDirectory::FillMapEntry(void* pointerToMap)
-{
-	uint64 firstHalf = *((uint64*)pointerToMap);
-	uint64 secondHalf = *((uint64*)pointerToMap + 1);
-		// dividing the 128 bits into 2 parts.
-	firstHalf = B_BENDIAN_TO_HOST_INT64(firstHalf);
-	secondHalf = B_BENDIAN_TO_HOST_INT64(secondHalf);
-	fMap->br_state = (firstHalf >> 63);
-	fMap->br_startoff = (firstHalf & MASK(63)) >> 9;
-	fMap->br_startblock = ((firstHalf & MASK(9)) << 43) | (secondHalf >> 21);
-	fMap->br_blockcount = (secondHalf & MASK(21));
-	TRACE("Extent::Init: startoff:(%" B_PRIu64 "), startblock:(%" B_PRIu64 "),"
-		"blockcount:(%" B_PRIu64 "),state:(%" B_PRIu8 ")\n", fMap->br_startoff, fMap->br_startblock,
-		fMap->br_blockcount, fMap->br_state);
-}
-
-
-status_t
-BlockDirectory::FillBlockBuffer()
-{
-	if (fMap->br_state != 0)
-		return B_BAD_VALUE;
-
-	int len = fInode->DirBlockSize();
-	fBlockBuffer = new(std::nothrow) char[len];
-	if (fBlockBuffer == NULL)
-		return B_NO_MEMORY;
-
-	xfs_daddr_t readPos =
-		fInode->FileSystemBlockToAddr(fMap->br_startblock);
-
-	if (read_pos(fInode->GetVolume()->Device(), readPos, fBlockBuffer, len)
-		!= len) {
-		ERROR("Extent::FillBlockBuffer(): IO Error");
-		return B_IO_ERROR;
-	}
-
-	return B_OK;
+	delete[] fBlockBuffer;
 }
 
 
 status_t
 BlockDirectory::Init()
 {
-	fMap = new(std::nothrow) ExtentMapEntry;
-	if (fMap == NULL)
+	fBlockBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
+	if (fBlockBuffer == NULL)
 		return B_NO_MEMORY;
 
-	void* pointerToMap = DIR_DFORK_PTR(fInode->Buffer(), fInode->CoreInodeSize());
-	FillMapEntry(pointerToMap);
-	ASSERT(fMap->br_blockcount == 1);
-		// TODO: This is always true for block directories
-		// If we use this implementation for leaf directories, this is not
-		// always true
-	status_t status = FillBlockBuffer();
+	status_t status = fInode->GetDirBlockBuffer(fBlockBuffer, 0);
 	if (status != B_OK)
 		return status;
+
+	ExtentMapEntry entry;
+	if (!fInode->GetDataExtent()->Search(0, &entry)) {
+		ERROR("BlockDirectory:Init(): Invalid directory block");
+		return B_BAD_VALUE;
+	}
 
 	DataHeader* header = DataHeader::Create(fInode, fBlockBuffer);
 	if (header == NULL)
 		return B_NO_MEMORY;
-	if (!VerifyHeader<DataHeader>(header, fBlockBuffer, fInode, 0, fMap, XFS_DIR_BLOCK)) {
+
+	if (!VerifyHeader<DataHeader>(header, fBlockBuffer, fInode, 0, &entry, XFS_DIR_BLOCK)) {
 		status = B_BAD_VALUE;
-		ERROR("Extent:Init(): Bad Block!\n");
+		ERROR("BlockDirectory:Init(): Bad Block!\n");
 	}
 
 	delete header;
@@ -97,7 +59,7 @@ BlockDirectory::Init()
 
 
 BlockTail*
-BlockDirectory::GetBlockTail()
+BlockDirectory::_GetBlockTail()
 {
 	return (BlockTail*)
 		(fBlockBuffer + fInode->DirBlockSize() - sizeof(BlockTail));
@@ -105,7 +67,7 @@ BlockDirectory::GetBlockTail()
 
 
 uint32
-BlockDirectory::GetOffsetFromAddress(uint32 address)
+BlockDirectory::_GetOffsetFromAddress(uint32 address)
 {
 	address = address * 8;
 		// block offset in eight bytes, hence multiple with 8
@@ -114,14 +76,14 @@ BlockDirectory::GetOffsetFromAddress(uint32 address)
 
 
 LeafEntry*
-BlockDirectory::BlockFirstLeaf(BlockTail* tail)
+BlockDirectory::_BlockFirstLeaf(BlockTail* tail)
 {
 	return (LeafEntry*)tail - B_BENDIAN_TO_HOST_INT32(tail->count);
 }
 
 
 int
-BlockDirectory::EntrySize(int len) const
+BlockDirectory::_EntrySize(int len) const
 {
 	int entrySize = sizeof(xfs_ino_t) + sizeof(uint8) + len + sizeof(uint16);
 			// uint16 is for the tag
@@ -136,7 +98,8 @@ BlockDirectory::EntrySize(int len) const
 status_t
 BlockDirectory::Rewind()
 {
-	fOffset = 0;
+	fOffset = DataHeader::Size(fInode);
+		// Start offset of entries in directory block
 	return B_OK;
 }
 
@@ -144,43 +107,28 @@ BlockDirectory::Rewind()
 status_t
 BlockDirectory::GetNext(char* name, size_t* length, xfs_ino_t* ino)
 {
-	TRACE("Extend::GetNext\n");
+	TRACE("BlockDirectory::GetNext\n");
 
-	void* entry; // This could be unused entry so we should check
-
-	entry = (void*)(fBlockBuffer + DataHeader::Size(fInode));
-
-	int numberOfEntries = B_BENDIAN_TO_HOST_INT32(GetBlockTail()->count);
-	int numberOfStaleEntries = B_BENDIAN_TO_HOST_INT32(GetBlockTail()->stale);
-
-	// We don't read stale entries.
-	numberOfEntries -= numberOfStaleEntries;
+	int numberOfEntries = B_BENDIAN_TO_HOST_INT32(_GetBlockTail()->count);
 	TRACE("numberOfEntries:(%" B_PRId32 ")\n", numberOfEntries);
-	uint16 currentOffset = (char*)entry - fBlockBuffer;
 
-	for (int i = 0; i < numberOfEntries; i++) {
-		UnusedEntry* unusedEntry = (UnusedEntry*)entry;
+	int endOffset = fInode->DirBlockSize() - sizeof(BlockTail) - numberOfEntries * 8;
 
+	for (int off = fOffset; off < endOffset;) {
+		// First check if this is unused entry
+		UnusedEntry* unusedEntry = (UnusedEntry*)(fBlockBuffer + off);
 		if (B_BENDIAN_TO_HOST_INT16(unusedEntry->freetag) == DIR2_FREE_TAG) {
 			TRACE("Unused entry found\n");
-			currentOffset += B_BENDIAN_TO_HOST_INT16(unusedEntry->length);
-			entry = (void*)
-				((char*)entry + B_BENDIAN_TO_HOST_INT16(unusedEntry->length));
-			i--;
-			continue;
-		}
-		DataEntry* dataEntry = (DataEntry*) entry;
-
-		if (fOffset >= currentOffset) {
-			entry = (void*)((char*)entry + EntrySize(dataEntry->namelen));
-			currentOffset += EntrySize(dataEntry->namelen);
+			off += B_BENDIAN_TO_HOST_INT16(unusedEntry->length);
 			continue;
 		}
 
-		if ((size_t)(dataEntry->namelen) >= *length)
+		DataEntry* dataEntry = (DataEntry*)(fBlockBuffer + off);
+
+		if ((size_t)(dataEntry->namelen + 1) >= *length)
 				return B_BUFFER_OVERFLOW;
 
-		fOffset = currentOffset;
+		fOffset = off + _EntrySize(dataEntry->namelen);
 		memcpy(name, dataEntry->name, dataEntry->namelen);
 		name[dataEntry->namelen] = '\0';
 		*length = dataEntry->namelen;
@@ -198,12 +146,12 @@ BlockDirectory::GetNext(char* name, size_t* length, xfs_ino_t* ino)
 status_t
 BlockDirectory::Lookup(const char* name, size_t length, xfs_ino_t* ino)
 {
-	TRACE("Extent: Lookup\n");
+	TRACE("BlockDirectory: Lookup\n");
 	TRACE("Name: %s\n", name);
 	uint32 hashValueOfRequest = hashfunction(name, length);
 	TRACE("Hashval:(%" B_PRIu32 ")\n", hashValueOfRequest);
-	BlockTail* blockTail = GetBlockTail();
-	LeafEntry* leafEntry = BlockFirstLeaf(blockTail);
+	BlockTail* blockTail = _GetBlockTail();
+	LeafEntry* leafEntry = _BlockFirstLeaf(blockTail);
 
 	int numberOfLeafEntries = B_BENDIAN_TO_HOST_INT32(blockTail->count);
 	int left = 0;
@@ -220,7 +168,7 @@ BlockDirectory::Lookup(const char* name, size_t length, xfs_ino_t* ino)
 			continue;
 		}
 
-		uint32 offset = GetOffsetFromAddress(address);
+		uint32 offset = _GetOffsetFromAddress(address);
 		TRACE("offset:(%" B_PRIu32 ")\n", offset);
 		DataEntry* entry = (DataEntry*)(fBlockBuffer + offset);
 
@@ -358,9 +306,9 @@ DataHeaderV5::_SwapEndian()
 {
 	fData.magic	=	B_BENDIAN_TO_HOST_INT32(fData.magic);
 	fData.blkno	=	B_BENDIAN_TO_HOST_INT64(fData.blkno);
-	fData.lsn		=	B_BENDIAN_TO_HOST_INT64(fData.lsn);
+	fData.lsn	=	B_BENDIAN_TO_HOST_INT64(fData.lsn);
 	fData.owner	=	B_BENDIAN_TO_HOST_INT64(fData.owner);
-	fData.pad		=	B_BENDIAN_TO_HOST_INT32(fData.pad);
+	fData.pad	=	B_BENDIAN_TO_HOST_INT32(fData.pad);
 }
 
 

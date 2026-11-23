@@ -153,24 +153,22 @@ public:
 								BlockDirectory(Inode* inode);
 								~BlockDirectory();
 			status_t			Init();
-			void				FillMapEntry(void* pointerToMap);
-			status_t			FillBlockBuffer();
-			BlockTail*			GetBlockTail();
-			LeafEntry*			BlockFirstLeaf(BlockTail* tail);
-			xfs_ino_t			GetIno();
-			uint32				GetOffsetFromAddress(uint32 address);
-			int					EntrySize(int len) const;
 			status_t			Rewind();
 			status_t			GetNext(char* name, size_t* length,
 									xfs_ino_t* ino);
 			status_t			Lookup(const char* name, size_t length,
 									xfs_ino_t* id);
 private:
+			BlockTail*			_GetBlockTail();
+			LeafEntry*			_BlockFirstLeaf(BlockTail* tail);
+			xfs_ino_t			_GetIno();
+			uint32				_GetOffsetFromAddress(uint32 address);
+			int					_EntrySize(int len) const;
+private:
 			Inode*				fInode;
-			ExtentMapEntry*		fMap;
-			uint32				fOffset;
+			int					fOffset;
 			char*				fBlockBuffer;
-				// This isn't inode data. It holds the directory block.
+				// It holds the directory block.
 };
 
 #endif
