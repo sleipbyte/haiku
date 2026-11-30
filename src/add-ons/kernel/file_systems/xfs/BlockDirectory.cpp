@@ -66,15 +66,6 @@ BlockDirectory::_GetBlockTail()
 }
 
 
-uint32
-BlockDirectory::_GetOffsetFromAddress(uint32 address)
-{
-	address = address * 8;
-		// block offset in eight bytes, hence multiple with 8
-	return address & (fInode->DirBlockSize() - 1);
-}
-
-
 LeafEntry*
 BlockDirectory::_BlockFirstLeaf(BlockTail* tail)
 {
@@ -168,7 +159,7 @@ BlockDirectory::Lookup(const char* name, size_t length, xfs_ino_t* ino)
 			continue;
 		}
 
-		uint32 offset = _GetOffsetFromAddress(address);
+		uint32 offset = BLOCKOFFSET_FROM_ADDRESS(address * 8, fInode);
 		TRACE("offset:(%" B_PRIu32 ")\n", offset);
 		DataEntry* entry = (DataEntry*)(fBlockBuffer + offset);
 

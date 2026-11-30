@@ -161,8 +161,6 @@ public:
 private:
 			BlockTail*			_GetBlockTail();
 			LeafEntry*			_BlockFirstLeaf(BlockTail* tail);
-			xfs_ino_t			_GetIno();
-			uint32				_GetOffsetFromAddress(uint32 address);
 			int					_EntrySize(int len) const;
 private:
 			Inode*				fInode;

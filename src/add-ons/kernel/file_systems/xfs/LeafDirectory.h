@@ -110,19 +110,15 @@ public:
 								LeafDirectory(Inode* inode);
 								~LeafDirectory();
 			status_t			Init();
-			void				FillMapEntry(int num, ExtentMapEntry* map);
-			status_t			FillBuffer(int type, char* buffer,
-									int howManyBlocksFurthur);
-			void				SearchAndFillDataMap(uint64 blockNo);
-			LeafEntry*			FirstLeaf();
-			xfs_ino_t			GetIno();
-			uint32				GetOffsetFromAddress(uint32 address);
-			int					EntrySize(int len) const;
 			status_t			Rewind();
 			status_t			GetNext(char* name, size_t* length,
 									xfs_ino_t* ino);
 			status_t			Lookup(const char* name, size_t length,
 									xfs_ino_t* id);
+private:
+			LeafEntry*			_FirstLeaf();
+			uint32				_GetOffsetFromAddress(uint32 address);
+			int					_EntrySize(int len) const;
 private:
 			Inode*				fInode;
 			ExtentMapEntry*		fDataMap;
@@ -131,7 +127,8 @@ private:
 			char*				fDataBuffer;
 				// This isn't inode data. It holds the directory block.
 			char*				fLeafBuffer;
-			uint32				fCurBlockNumber;
+			uint32				fCurDataBlockNumber;
+			int					fLeafEntries;
 };
 
 #endif

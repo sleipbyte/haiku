@@ -578,7 +578,7 @@ Inode::GetDirBlockBuffer(char* dirBlock, xfs_fileoff_t off) const
 		return B_BAD_VALUE;
 	}
 
-	xfs_fileoff_t currentBlock = off;
+	xfs_fileoff_t currentBlock = off / BlockSize();
 	size_t lengthRead = 0;
 	while (blocksToRead > 0) {
 		ExtentMapEntry entry;
@@ -587,8 +587,8 @@ Inode::GetDirBlockBuffer(char* dirBlock, xfs_fileoff_t off) const
 			return B_BAD_VALUE;
 		}
 		if (entry.br_startoff > currentBlock) {
-			ERROR("Inode::GetDirBlockBuffer: Hole in directory block");
-			return B_BAD_VALUE;
+			TRACE("Inode::GetDirBlockBuffer: Offset doesn't exist");
+			return B_BAD_INDEX;
 		}
 		xfs_fileoff_t offsetInExtent = currentBlock - entry.br_startoff;
 		xfs_filblks_t availableBlocks = entry.br_blockcount - offsetInExtent;
