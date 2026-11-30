@@ -49,6 +49,7 @@ DirectoryIterator::GetDirectoryType(Inode* inode)
 DirectoryIterator*
 DirectoryIterator::Init(Inode* inode)
 {
+	ERROR("Directory::Init() called");
 	DirectoryType dirType = GetDirectoryType(inode);
 	status_t status;
 	switch(dirType) {
