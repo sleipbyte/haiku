@@ -31,12 +31,18 @@ LeafDirectory::~LeafDirectory()
 
 
 status_t
-LeafDirectory::Init()
+LeafDirectory::_FillBuffer()
 {
 	status_t status;
-	fDataBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
-	if (fDataBuffer == NULL)
-		return B_NO_MEMORY;
+	if (fDataBuffer == NULL) { // Allocate memory for data buffer if not already
+		fDataBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
+		if (fDataBuffer == NULL)
+			return B_NO_MEMORY;
+	}
+
+	if (fLeafBuffer != NULL) // Leaf Block is already initialised
+		return B_OK;
+
 	fLeafBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
 	if (fLeafBuffer == NULL)
 		return B_NO_MEMORY;
@@ -107,6 +113,9 @@ LeafDirectory::GetNext(char* name, size_t* length, xfs_ino_t* ino)
 {
 	TRACE("LeafDirectory::GetNext\n");
 	status_t status;
+	status = _FillBuffer();
+	if (status != B_OK)
+		return status;
 
 	while (fOffset != XFS_DIR2_LEAF_OFFSET) {
 		uint32 blockNoFromAddress = BLOCKNO_FROM_ADDRESS(fOffset, fInode->GetVolume());
@@ -162,6 +171,9 @@ LeafDirectory::Lookup(const char* name, size_t length, xfs_ino_t* ino)
 	TRACE("Hashval:(%" B_PRIu32 ")\n", hashValueOfRequest);
 
 	status_t status;
+	status = _FillBuffer();
+	if (status != B_OK)
+		return status;
 
 	LeafEntry* leafEntry = _FirstLeaf();
 

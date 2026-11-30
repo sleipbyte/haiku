@@ -28,18 +28,21 @@ BlockDirectory::~BlockDirectory()
 
 
 status_t
-BlockDirectory::Init()
+BlockDirectory::_FillBuffer()
 {
+	if (fBlockBuffer != NULL) // Block is already initialised
+		return B_OK;
+
 	fBlockBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
 	if (fBlockBuffer == NULL)
 		return B_NO_MEMORY;
 
-	status_t status = fInode->GetDirBlockBuffer(fBlockBuffer, 0);
+	status_t status = fInode->GetDirBlockBuffer(fBlockBuffer, XFS_DIR2_DATA_OFFSET);
 	if (status != B_OK)
 		return status;
 
 	ExtentMapEntry entry;
-	if (!fInode->GetDataExtent()->Search(0, &entry)) {
+	if (!fInode->GetDataExtent()->Search(XFS_DIR2_DATA_OFFSET / fInode->BlockSize(), &entry)) {
 		ERROR("BlockDirectory:Init(): Invalid directory block");
 		return B_BAD_VALUE;
 	}
@@ -99,6 +102,10 @@ status_t
 BlockDirectory::GetNext(char* name, size_t* length, xfs_ino_t* ino)
 {
 	TRACE("BlockDirectory::GetNext\n");
+	status_t status;
+	status = _FillBuffer();
+	if (status != B_OK)
+		return status;
 
 	int numberOfEntries = B_BENDIAN_TO_HOST_INT32(_GetBlockTail()->count);
 	TRACE("numberOfEntries:(%" B_PRId32 ")\n", numberOfEntries);
@@ -141,6 +148,10 @@ BlockDirectory::Lookup(const char* name, size_t length, xfs_ino_t* ino)
 	TRACE("Name: %s\n", name);
 	uint32 hashValueOfRequest = hashfunction(name, length);
 	TRACE("Hashval:(%" B_PRIu32 ")\n", hashValueOfRequest);
+	status_t status;
+	status = _FillBuffer();
+	if (status != B_OK)
+		return status;
 	BlockTail* blockTail = _GetBlockTail();
 	LeafEntry* leafEntry = _BlockFirstLeaf(blockTail);
 

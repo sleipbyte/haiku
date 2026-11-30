@@ -29,14 +29,20 @@ NodeDirectory::~NodeDirectory()
 
 
 status_t
-NodeDirectory::Init()
+NodeDirectory::_FillBuffer()
 {
-	fDataBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
-	if (fDataBuffer == NULL)
-		return B_NO_MEMORY;
-	fLeafBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
-	if (fLeafBuffer == NULL)
-		return B_NO_MEMORY;
+	if (fDataBuffer == NULL) {
+		fDataBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
+		if (fDataBuffer == NULL)
+			return B_NO_MEMORY;
+	}
+
+	if (fLeafBuffer == NULL) {
+		fLeafBuffer = new(std::nothrow) char[fInode->DirBlockSize()];
+		if (fLeafBuffer == NULL)
+			return B_NO_MEMORY;
+	}
+
 	return B_OK;
 }
 
@@ -68,6 +74,9 @@ NodeDirectory::GetNext(char* name, size_t* length, xfs_ino_t* ino)
 {
 	TRACE("NodeDirectory::GetNext\n");
 	status_t status;
+	status = _FillBuffer();
+	if (status != B_OK)
+		return status;
 
 	while (fOffset != XFS_DIR2_LEAF_OFFSET) {
 		uint32 blockNoFromAddress = BLOCKNO_FROM_ADDRESS(fOffset, fInode->GetVolume());
@@ -123,6 +132,9 @@ NodeDirectory::Lookup(const char* name, size_t length, xfs_ino_t* ino)
 	TRACE("Hashval:(%" B_PRIu32 ")\n", hashValueOfRequest);
 
 	status_t status;
+	status = _FillBuffer();
+	if (status != B_OK)
+		return status;
 	uint64 dirOffset = XFS_DIR2_LEAF_OFFSET;
 	// Starting from root go to the first leaf which contains hash >= hashValueOfRequest
 	while (1) { // Maximum supported level is 5 in xfs

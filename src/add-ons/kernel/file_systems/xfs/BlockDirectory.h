@@ -152,13 +152,13 @@ class BlockDirectory : public DirectoryIterator {
 public:
 								BlockDirectory(Inode* inode);
 								~BlockDirectory();
-			status_t			Init();
 			status_t			Rewind();
 			status_t			GetNext(char* name, size_t* length,
 									xfs_ino_t* ino);
 			status_t			Lookup(const char* name, size_t length,
 									xfs_ino_t* id);
 private:
+			status_t			_FillBuffer();
 			BlockTail*			_GetBlockTail();
 			LeafEntry*			_BlockFirstLeaf(BlockTail* tail);
 			int					_EntrySize(int len) const;

@@ -49,13 +49,14 @@ DirectoryIterator::GetDirectoryType(Inode* inode)
 DirectoryIterator*
 DirectoryIterator::Init(Inode* inode)
 {
-	ERROR("Directory::Init() called");
+	TRACE("Directory::Init() called");
 	DirectoryType dirType = GetDirectoryType(inode);
-	status_t status;
 	switch(dirType) {
 		case XFS_DIR_SHORT:
 		{
 			ShortDirectory* shortDir = new(std::nothrow) ShortDirectory(inode);
+			if (shortDir == NULL)
+				return NULL;
 			return shortDir;
 		}
 		case XFS_DIR_BLOCK:
@@ -63,11 +64,6 @@ DirectoryIterator::Init(Inode* inode)
 			BlockDirectory* blockDir = new(std::nothrow) BlockDirectory(inode);
 			if (blockDir == NULL)
 				return NULL;
-			status = blockDir->Init();
-			if (status != B_OK) {
-				delete blockDir;
-				return NULL;
-			}
 			return blockDir;
 		}
 		case XFS_DIR_LEAF:
@@ -75,11 +71,6 @@ DirectoryIterator::Init(Inode* inode)
 			LeafDirectory* leafDir = new(std::nothrow) LeafDirectory(inode);
 			if (leafDir == NULL)
 				return NULL;
-			status = leafDir->Init();
-			if (status != B_OK) {
-				delete leafDir;
-				return NULL;
-			}
 			return leafDir;
 		}
 		case XFS_DIR_NODE:
@@ -87,11 +78,6 @@ DirectoryIterator::Init(Inode* inode)
 			NodeDirectory* nodeDir = new(std::nothrow) NodeDirectory(inode);
 			if (nodeDir == NULL)
 				return NULL;
-			status = nodeDir->Init();
-			if (status != B_OK) {
-				delete nodeDir;
-				return NULL;
-			}
 			return nodeDir;
 		}
 		default:

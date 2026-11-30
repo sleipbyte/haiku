@@ -109,13 +109,13 @@ class LeafDirectory : public DirectoryIterator {
 public:
 								LeafDirectory(Inode* inode);
 								~LeafDirectory();
-			status_t			Init();
 			status_t			Rewind();
 			status_t			GetNext(char* name, size_t* length,
 									xfs_ino_t* ino);
 			status_t			Lookup(const char* name, size_t length,
 									xfs_ino_t* id);
 private:
+			status_t			_FillBuffer();
 			LeafEntry*			_FirstLeaf();
 			uint32				_GetOffsetFromAddress(uint32 address);
 			int					_EntrySize(int len) const;
