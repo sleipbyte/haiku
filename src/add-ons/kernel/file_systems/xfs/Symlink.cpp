@@ -11,61 +11,13 @@
 
 Symlink::Symlink(Inode* inode)
 	:
-	fInode(inode),
-	fSymlinkBuffer(NULL)
+	fInode(inode)
 {
 }
 
 
 Symlink::~Symlink()
 {
-	delete fSymlinkBuffer;
-}
-
-
-status_t
-Symlink::_FillMapEntry()
-{
-	void* pointerToMap = DIR_DFORK_PTR(fInode->Buffer(), fInode->CoreInodeSize());
-
-	uint64 firstHalf = *((uint64*)pointerToMap);
-	uint64 secondHalf = *((uint64*)pointerToMap + 1);
-		//dividing the 128 bits into 2 parts.
-	firstHalf = B_BENDIAN_TO_HOST_INT64(firstHalf);
-	secondHalf = B_BENDIAN_TO_HOST_INT64(secondHalf);
-	fMap.br_state = firstHalf >> 63;
-	fMap.br_startoff = (firstHalf & MASK(63)) >> 9;
-	fMap.br_startblock = ((firstHalf & MASK(9)) << 43) | (secondHalf >> 21);
-	fMap.br_blockcount = secondHalf & MASK(21);
-	TRACE("Extent::Init: startoff:(%" B_PRIu64 "), startblock:(%" B_PRIu64 "),"
-		"blockcount:(%" B_PRIu64 "),state:(%" B_PRIu8 ")\n", fMap.br_startoff, fMap.br_startblock,
-		fMap.br_blockcount, fMap.br_state);
-
-	return B_OK;
-}
-
-
-status_t
-Symlink::_FillBuffer()
-{
-	if (fMap.br_state != 0)
-		return B_BAD_VALUE;
-
-	int len = fInode->DirBlockSize();
-	fSymlinkBuffer = new(std::nothrow) char[len];
-	if (fSymlinkBuffer == NULL)
-		return B_NO_MEMORY;
-
-	xfs_daddr_t readPos =
-		fInode->FileSystemBlockToAddr(fMap.br_startblock);
-
-	if (read_pos(fInode->GetVolume()->Device(), readPos, fSymlinkBuffer, len)
-		!= len) {
-		ERROR("Extent::FillBlockBuffer(): IO Error");
-		return B_IO_ERROR;
-	}
-
-	return B_OK;
 }
 
 
@@ -83,7 +35,7 @@ Symlink::_ReadLocalLink(off_t pos, char* buffer, size_t* _length)
 
 	memcpy(buffer, offset, lengthToRead);
 
-	*_length = lengthToRead;
+	*_length = fInode->Size();
 
 	return B_OK;
 
@@ -93,35 +45,54 @@ Symlink::_ReadLocalLink(off_t pos, char* buffer, size_t* _length)
 status_t
 Symlink::_ReadExtentLink(off_t pos, char* buffer, size_t* _length)
 {
-	status_t status;
-	// First fill up extent, then Symlink block buffer
-	status = _FillMapEntry();
-	if (status != B_OK)
-		return status;
-
-	status = _FillBuffer();
-	if (status != B_OK)
-		return status;
-
 	uint32 offset = 0;
-	// If it is Version 5 xfs then we have Symlink header
-	if (fInode->Version() == 3) {
-		SymlinkHeader* header = (SymlinkHeader*)fSymlinkBuffer;
-		if (!VerifyHeader<SymlinkHeader>(header, fSymlinkBuffer, fInode, 0, &fMap, 0)) {
-			ERROR("Invalid data header");
+	xfs_fileoff_t logicalBlock = 0;
+	for (xfs_extnum_t i = 0; i < fInode->DataExtentsCount(); i++) {
+			// Max DataExtentCount will be 2
+		ExtentMapEntry entry;
+		if (!fInode->GetDataExtent()->Search(logicalBlock, &entry)) {
+			ERROR("Symlink::_ReadExtentLink: Invalid symlink");
 			return B_BAD_VALUE;
 		}
-		offset += sizeof(SymlinkHeader);
+
+		ssize_t len = entry.br_blockcount * fInode->BlockSize();
+		char* symlinkBuffer = new(std::nothrow) char[len];
+		if (symlinkBuffer == NULL)
+			return B_NO_MEMORY;
+		ArrayDeleter<char> symlinkBufferDeleter(symlinkBuffer);
+
+		uint64 readPos = fInode->FileSystemBlockToAddr(entry.br_startblock);
+		if (read_pos(fInode->GetVolume()->Device(), readPos, symlinkBuffer, len) != len) {
+			ERROR("Symlink::_ReadExtentLink: IO ERROR");
+			return B_IO_ERROR;
+		}
+
+		uint32 startOffset = 0;
+		size_t lengthToRead = len;
+
+		// If it is Version 5 xfs then we have Symlink header
+		if (fInode->Version() == 3) {
+			SymlinkHeader* header = (SymlinkHeader*)symlinkBuffer;
+			if (!VerifyHeader<SymlinkHeader>(header, symlinkBuffer, fInode, 0, &entry, 0)) {
+				ERROR("Symlink::_ReadExtentLink: Invalid symlink buffer");
+				return B_BAD_VALUE;
+			}
+			startOffset += sizeof(SymlinkHeader);
+			lengthToRead -= sizeof(SymlinkHeader);
+		}
+
+		if (*_length < lengthToRead)
+			lengthToRead = *_length;
+
+		memcpy(buffer + offset, symlinkBuffer + startOffset, lengthToRead);
+
+		offset += lengthToRead;
+		logicalBlock = entry.br_startblock + entry.br_blockcount;
+		*_length -= lengthToRead;
 	}
 
-	size_t lengthToRead = fInode->Size();
-
-	if (*_length < lengthToRead)
-		lengthToRead = *_length;
-
-	memcpy(buffer, fSymlinkBuffer + offset, lengthToRead);
-
-	*_length = lengthToRead;
+	*_length = fInode->Size();
+		// Set buffer length to symlink size even if we didn't read complete data into buffer
 
 	return B_OK;
 }

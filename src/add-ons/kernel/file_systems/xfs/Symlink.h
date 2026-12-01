@@ -53,14 +53,11 @@ public:
 								~Symlink();
 			status_t			ReadLink(off_t pos, char* buffer, size_t* _length);
 private:
-			status_t			_FillMapEntry();
-			status_t			_FillBuffer();
 			status_t			_ReadLocalLink(off_t pos, char* buffer, size_t* _length);
 			status_t			_ReadExtentLink(off_t pos, char* buffer, size_t* _length);
 
 			Inode*				fInode;
 			ExtentMapEntry		fMap;
-			char*				fSymlinkBuffer;
 };
 
 #endif
